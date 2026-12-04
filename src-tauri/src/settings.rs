@@ -97,6 +97,12 @@ pub struct AppSettings {
     /// AI 模型
     #[serde(default = "default_ai_model")]
     pub ai_model: String,
+    /// 对话下载使用的 OpenAI 兼容接口，默认指向本机 Ollama。
+    #[serde(default = "default_download_agent_base_url")]
+    pub download_agent_base_url: String,
+    /// 对话下载使用的模型名。空字符串表示尚未选择模型。
+    #[serde(default = "default_download_agent_model")]
+    pub download_agent_model: String,
     /// 旧版本明文保存的 DeepSeek API Key，仅用于一次性迁移
     #[serde(default, skip_serializing)]
     pub deepseek_api_key: Option<String>,
@@ -157,6 +163,8 @@ fn default_format() -> String { "geotiff".to_string() }
 fn default_source() -> String { "osm".to_string() }
 fn default_ai_base_url() -> String { "https://api.deepseek.com/v1".to_string() }
 fn default_ai_model() -> String { "deepseek-v4-flash".to_string() }
+fn default_download_agent_base_url() -> String { "http://127.0.0.1:11434/v1".to_string() }
+fn default_download_agent_model() -> String { "qwen2.5:7b".to_string() }
 fn default_memory_budget_mb() -> u64 { 2048 }
 fn default_tile_count_warning() -> u64 { 500_000 }
 fn default_tile_cache_enabled() -> bool { true }
@@ -184,6 +192,8 @@ impl Default for AppSettings {
             ai_assistant_enabled: false,
             ai_base_url: default_ai_base_url(),
             ai_model: default_ai_model(),
+            download_agent_base_url: default_download_agent_base_url(),
+            download_agent_model: default_download_agent_model(),
             deepseek_api_key: None,
             memory_budget_mb: default_memory_budget_mb(),
             tile_count_warning: default_tile_count_warning(),
@@ -278,6 +288,8 @@ mod tests {
         assert!(!settings.ai_assistant_enabled);
         assert_eq!(settings.ai_base_url, "https://api.deepseek.com/v1");
         assert_eq!(settings.ai_model, "deepseek-v4-flash");
+        assert_eq!(settings.download_agent_base_url, "http://127.0.0.1:11434/v1");
+        assert_eq!(settings.download_agent_model, "qwen2.5:7b");
         assert!(settings.deepseek_api_key.is_none());
         assert_eq!(settings.memory_budget_mb, 2048);
         assert_eq!(settings.tile_count_warning, 500_000);

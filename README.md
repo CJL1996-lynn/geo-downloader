@@ -82,6 +82,7 @@ Windows x64 已安装 Node.js 18+ 时，可直接运行 `npm install -g geod-cli
 - 缩放级别区间下载，自动按图源最大级别约束
 - 导出 GeoTIFF（带地理坐标，可选 LZW / Deflate 压缩）/ PNG / JPEG
 - 按多边形边界裁剪（透明背景）
+- 右侧「对话下载」：用中文说明地点、图源和范围，确认后才创建真实下载任务。支持按 GB/T 13989 的 1:1 万标准分幅逐幅下载。模型使用可配置的 OpenAI 兼容接口，默认指向本机 Ollama，不把付费 API 当作唯一入口。见 [docs/download-agent.md](docs/download-agent.md)。
 
 > OpenStreetMap 标准瓦片服务器不允许批量抓取、预取或离线下载。此类任务请使用自建服务，或选择明确允许下载和离线使用的服务商。详见 [OSMF Tile Usage Policy](https://operations.osmfoundation.org/policies/tiles/)；使用 OSM 数据时还须遵守 [ODbL 与署名要求](https://www.openstreetmap.org/copyright)。
 

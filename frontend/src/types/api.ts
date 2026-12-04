@@ -67,6 +67,10 @@ export interface AppSettings {
   ai_base_url?: string
   /** AI 模型 */
   ai_model?: string
+  /** 对话下载的 OpenAI 兼容接口，默认 http://127.0.0.1:11434/v1 */
+  download_agent_base_url?: string
+  /** 对话下载使用的模型名，默认 qwen2.5:7b */
+  download_agent_model?: string
   /** 调试模式：保留临时瓦片目录 */
   debug_mode?: boolean
   /** 内存预警阈值 (MB)，0 = 不限，仅提示 */

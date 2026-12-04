@@ -9,6 +9,7 @@ import { clampSidebarWidth, SIDEBAR_DEFAULT_WIDTH, SIDEBAR_MIN_WIDTH, SIDEBAR_MA
 import { MapStatusBar } from '@/components/layout/map-status-bar'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { AssistantButton } from '@/features/assistant/assistant-button'
+import { DownloadAgentButton, DownloadAgentPanel, readDownloadAgentOpen } from '@/features/download-agent/download-agent-panel'
 import { BatchDialog } from '@/features/batch/batch-dialog'
 import { TelemetryBootstrap } from '@/features/telemetry/telemetry-bootstrap'
 import { trackTelemetry } from '@/features/telemetry/telemetry-client'
@@ -144,6 +145,11 @@ function App() {
   // 侧边栏拖拽宽度
   const [requestedSidebarWidth, setSidebarWidth] = useState(SIDEBAR_DEFAULT_WIDTH)
   const sidebarWidth = clampSidebarWidth(requestedSidebarWidth)
+  const [agentOpen, setAgentOpen] = useState(readDownloadAgentOpen)
+  const setDownloadAgentOpen = (open: boolean) => {
+    localStorage.setItem('geod.downloadAgent.open', open ? '1' : '0')
+    setAgentOpen(open)
+  }
 
   // 启动后静默检查一次更新
   useEffect(() => {
@@ -251,6 +257,7 @@ function App() {
       }
       headerExtras={
         <>
+          <DownloadAgentButton open={agentOpen} onToggle={() => setDownloadAgentOpen(!agentOpen)} />
           <AssistantButton />
           <HelpButton
             onStartMain={mainTour.start}
@@ -386,6 +393,7 @@ function App() {
           </div>
           <CesiumCanvas />
         </main>
+        <DownloadAgentPanel open={agentOpen} onClose={() => setDownloadAgentOpen(false)} />
         </div>
         <MapStatusBar />
       </div>

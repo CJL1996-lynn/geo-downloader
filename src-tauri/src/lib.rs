@@ -45,6 +45,8 @@ pub mod cache_migration;
 pub mod source_analyzer;
 pub mod source_headers;
 pub mod assistant;
+pub mod map_sheet;
+pub mod download_agent;
 pub mod region_bookmarks;
 pub mod geotiff_sidecar;
 pub mod geovis;
@@ -135,6 +137,7 @@ pub fn run() {
         .manage(Arc::new(cache_migration::CacheMigrationManager::new()))
         .manage(wayback_metadata::new_progress_map())
         .manage(assistant::AssistantRuntime::default())
+        .manage(download_agent::DownloadAgentRuntime::default())
         .manage(notifications::ServiceState::new(dirs::config_dir().unwrap_or_else(std::env::temp_dir).join("geo-downloader").join("notification-services.json")))
         .plugin(
             tauri_plugin_log::Builder::default()
@@ -217,6 +220,14 @@ pub fn run() {
             assistant::assistant_delete_api_key,
             assistant::assistant_chat,
             assistant::assistant_cancel,
+            download_agent::download_agent_chat,
+            download_agent::download_agent_confirm,
+            download_agent::download_agent_reset,
+            download_agent::download_agent_export_sheets,
+            download_agent::download_agent_status,
+            download_agent::download_agent_probe,
+            download_agent::download_agent_set_api_key,
+            download_agent::download_agent_delete_api_key,
             // 矢量数据
             commands::create_osm_download_task,
             foundation::foundation_preview,
