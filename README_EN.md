@@ -39,6 +39,8 @@ GeoD is listed in the community-maintained [OSM Apps Catalog](https://osm-apps.o
 
 GeoD does not bundle map data or grant rights to third-party services. You are responsible for choosing a source that permits your intended access, download, storage, and redistribution. See the [terms and disclaimer](https://geodownloader.pages.dev/disclaimer.html).
 
+The desktop app has a right-hand download chat. It collects the same conditions as the download form and can create real tasks after an explicit confirmation, including GB/T 13989 1:10,000 sheet-by-sheet downloads. The language model is any OpenAI-compatible endpoint, with local Ollama as the default. See [docs/download-agent.md](docs/download-agent.md).
+
 ## Download
 
 Download the latest stable release from [GitHub Releases](https://github.com/gaopengbin/geo-downloader/releases/latest).

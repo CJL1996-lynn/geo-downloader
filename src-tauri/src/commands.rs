@@ -770,7 +770,7 @@ pub fn estimate_download(
     )
 }
 
-fn estimate_download_with_settings(
+pub(crate) fn estimate_download_with_settings(
     bounds: Bounds,
     zoom: u8,
     zoom_max: Option<u8>,
@@ -1016,6 +1016,17 @@ fn requested_tile_count(request: &DownloadRequest) -> u32 {
 pub async fn create_download_task(
     app: AppHandle,
     task_manager: State<'_, Arc<TaskManager>>,
+    request: DownloadRequest,
+    task_name: String,
+    source_name: String,
+    batch: Option<BatchOptions>,
+) -> Result<CreateTaskResult, String> {
+    create_download_task_inner(app, &task_manager, request, task_name, source_name, batch).await
+}
+
+pub(crate) async fn create_download_task_inner(
+    app: AppHandle,
+    task_manager: &Arc<TaskManager>,
     request: DownloadRequest,
     task_name: String,
     source_name: String,

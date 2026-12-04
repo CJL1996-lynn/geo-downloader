@@ -755,3 +755,174 @@ async fn geocode_nominatim(query: &str) -> Result<Vec<GeocodeResult>, String> {
 
     Ok(results)
 }
+
+/// Administrative area resolved for the download chat.
+#[derive(Debug, Clone)]
+pub struct ResolvedAdmin {
+    pub adcode: String,
+    pub name: String,
+    pub geojson: serde_json::Value,
+}
+
+/// Resolve a Chinese admin name or a 6-digit adcode to a DataV boundary.
+///
+/// Province names are matched locally. Cities and districts come from Aliyun DataV.
+/// When the query has no province, Tianditu/Nominatim may supply an adcode first.
+pub async fn resolve_admin_place(query: &str) -> Result<ResolvedAdmin, String> {
+    let query = query.trim().trim_matches(|c: char| "，。,.的影像图".contains(c));
+    if query.is_empty() {
+        return Err("没有地名".into());
+    }
+    if is_adcode(query) {
+        return load_admin(query, query).await;
+    }
+    if let Some((code, name, rest)) = split_province(query) {
+        if rest.is_empty() {
+            return load_admin(code, name).await;
+        }
+        let region = find_named_child(code, &rest).await?;
+        return load_admin(&region.code, &region.name).await;
+    }
+    if let Ok(results) = geocode_search(query, None).await {
+        if let Some(code) = results.iter().find_map(|item| {
+            (item.kind == "admin").then_some(item.admin_code.as_deref()).flatten()
+        }) {
+            if is_adcode(code) {
+                return load_admin(code, query).await;
+            }
+        }
+    }
+    Err(format!("找不到「{query}」对应的行政区。可以加上省市，或直接给 6 位 adcode。"))
+}
+
+pub(crate) fn split_province(query: &str) -> Option<(&'static str, &'static str, String)> {
+    let mut best: Option<(&'static str, &'static str, usize, String)> = None;
+    for (code, name) in PROVINCES {
+        for form in province_forms(name) {
+            if let Some(rest) = strip_prefix_loose(query, &form) {
+                let matched = form.chars().count();
+                let better = best.as_ref().map(|item| matched > item.2).unwrap_or(true);
+                if better {
+                    best = Some((code, name, matched, rest));
+                }
+            }
+        }
+    }
+    best.map(|(code, name, _, rest)| (code, name, rest))
+}
+
+fn province_forms(name: &str) -> Vec<String> {
+    let mut forms = vec![name.to_string()];
+    let stripped = strip_admin_suffix(name);
+    if stripped != name && !stripped.is_empty() {
+        forms.push(stripped);
+    }
+    forms
+}
+
+fn strip_admin_suffix(name: &str) -> String {
+    const SUFFIXES: &[&str] = &[
+        "维吾尔自治区",
+        "壮族自治区",
+        "回族自治区",
+        "特别行政区",
+        "自治区",
+        "省",
+        "市",
+    ];
+    for suffix in SUFFIXES {
+        if let Some(stripped) = name.strip_suffix(suffix) {
+            if !stripped.is_empty() {
+                return stripped.to_string();
+            }
+        }
+    }
+    name.to_string()
+}
+
+fn strip_prefix_loose(query: &str, prefix: &str) -> Option<String> {
+    let query = query.trim();
+    let rest = query.strip_prefix(prefix)?.trim();
+    let rest = rest.trim_start_matches(|c: char| matches!(c, '的' | ' ' | '，' | ',' | '、'));
+    Some(rest.to_string())
+}
+
+fn names_equivalent(query: &str, candidate: &str) -> bool {
+    let query = query.trim();
+    let candidate = candidate.trim();
+    query == candidate || strip_admin_suffix(query) == strip_admin_suffix(candidate)
+}
+
+async fn find_named_child(parent_code: &str, query: &str) -> Result<AdminRegion, String> {
+    let children = fetch_children(parent_code).await?;
+    let exact: Vec<_> = children.iter().filter(|child| names_equivalent(query, &child.name)).cloned().collect();
+    if exact.len() == 1 {
+        return Ok(exact.into_iter().next().unwrap());
+    }
+    if exact.len() > 1 {
+        return Err(format!(
+            "「{query}」匹配到多个行政区：{}",
+            exact.iter().map(|item| item.name.as_str()).collect::<Vec<_>>().join("、")
+        ));
+    }
+    let mut nested = Vec::new();
+    for child in &children {
+        for form in province_forms(&child.name) {
+            if let Some(rest) = strip_prefix_loose(query, &form) {
+                if !rest.is_empty() {
+                    nested.push((child.clone(), rest, form.chars().count()));
+                }
+            }
+        }
+    }
+    nested.sort_by_key(|item| std::cmp::Reverse(item.2));
+    if let Some((child, rest, _)) = nested.into_iter().next() {
+        return Box::pin(find_named_child(&child.code, &rest)).await;
+    }
+    let sample = children.iter().take(8).map(|child| child.name.as_str()).collect::<Vec<_>>().join("、");
+    Err(format!("在 {parent_code} 下找不到「{query}」。下级包括：{sample}"))
+}
+
+async fn load_admin(code: &str, fallback_name: &str) -> Result<ResolvedAdmin, String> {
+    let geojson = get_admin_boundary(code, true).await?;
+    let name = geojson
+        .get("features")
+        .and_then(|features| features.get(0))
+        .and_then(|feature| feature.get("properties"))
+        .and_then(|props| props.get("name"))
+        .and_then(|name| name.as_str())
+        .unwrap_or(fallback_name)
+        .to_string();
+    let adcode = geojson
+        .get("features")
+        .and_then(|features| features.get(0))
+        .and_then(|feature| feature.get("properties"))
+        .and_then(|props| props.get("adcode"))
+        .and_then(|code| code.as_i64().map(|value| value.to_string()).or_else(|| code.as_str().map(str::to_string)))
+        .unwrap_or_else(|| code.to_string());
+    Ok(ResolvedAdmin { adcode, name, geojson })
+}
+
+fn is_adcode(value: &str) -> bool {
+    value.len() == 6 && value.chars().all(|ch| ch.is_ascii_digit())
+}
+
+#[cfg(test)]
+mod place_resolve_tests {
+    use super::split_province;
+
+    #[test]
+    fn chongqing_beibei_splits_into_province_and_district() {
+        let (code, name, rest) = split_province("重庆市北碚区").unwrap();
+        assert_eq!(code, "500000");
+        assert_eq!(name, "重庆市");
+        assert_eq!(rest, "北碚区");
+    }
+
+    #[test]
+    fn inner_mongolia_uses_the_longest_province_prefix() {
+        let (code, _, rest) = split_province("内蒙古自治区呼和浩特市").unwrap();
+        assert_eq!(code, "150000");
+        assert_eq!(rest, "呼和浩特市");
+    }
+}
