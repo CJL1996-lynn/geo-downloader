@@ -586,8 +586,10 @@ fn apply_text(session: &mut Session, text: &str, settings: &AppSettings, llm: Op
             session.invalidate_plan();
         }
     }
-    if let Some(extent) = extract_extent(text).or_else(|| llm.as_ref().and_then(|item| item.extent))
-    {
+    let extent = extract_extent(text)
+        .or_else(|| llm.as_ref().and_then(|item| item.extent))
+        .or_else(|| implied_single_extent(text).then_some(ExtentMode::Single));
+    if let Some(extent) = extent {
         if session.slots.extent != Some(extent) {
             session.slots.extent = Some(extent);
             if extent == ExtentMode::Single {
@@ -614,6 +616,11 @@ fn apply_text(session: &mut Session, text: &str, settings: &AppSettings, llm: Op
                 .notices
                 .push(format!("这个图源只支持 1–{max_zoom} 级，请重新指定。"));
         } else if session.slots.zooms.as_ref() != Some(&zooms) {
+            if zooms.iter().any(|zoom| *zoom <= 5) {
+                session.notices.push(
+                    "z1–z5 覆盖的地面范围很大，一个区县可能只占很少像素。级别按你说的来，没有改成别的。".into(),
+                );
+            }
             session.slots.zooms = Some(zooms);
             session.invalidate_plan();
         }
@@ -1138,8 +1145,30 @@ fn options_prompt(session: &Session, settings: &AppSettings) -> String {
     } else {
         "金字塔：默认关闭。整幅 GeoTIFF 可以说「打开金字塔」。"
     };
+    let naming = if session.slots.extent == Some(ExtentMode::Single) {
+        let zoom = session
+            .slots
+            .zooms
+            .as_ref()
+            .and_then(|levels| levels.first())
+            .copied()
+            .unwrap_or(0);
+        let code = session
+            .boundary
+            .as_ref()
+            .map(|item| item.adcode.as_str())
+            .unwrap_or("adcode");
+        format!("命名：{code}_z{zoom}.tif。这次是整个行政区一张，不是 1:1 万分幅。")
+    } else {
+        "命名：{sheetNumber}_z{zoom}.tif，例如 H48G053071_z17.tif".to_string()
+    };
+    let batch_note = if session.slots.extent == Some(ExtentMode::Single) {
+        "只创建 1 个任务。".to_string()
+    } else {
+        format!("多个图幅最多同时 {BATCH_LIMIT} 个任务。")
+    };
     format!(
-        "还有这些条件和桌面下载一致，请确认。回复「其他默认」即接受，或指出要改的项。\n\n格式：GeoTIFF\n压缩：LZW\n{pyramid}\n叠加：无\n命名：{{sheetNumber}}_z{{zoom}}.tif，例如 H48G053071_z17.tif\n并发：每个任务 {concurrency}（设置中的桌面默认；CLI 默认是 4）。多个图幅最多同时 {BATCH_LIMIT} 个任务。\n{}\n{}\n{}",
+        "还有这些条件和桌面下载一致，请确认。回复「其他默认」即接受，或指出要改的项。\n\n格式：GeoTIFF\n压缩：LZW\n{pyramid}\n叠加：无\n{naming}\n并发：每个任务 {concurrency}（设置中的桌面默认；CLI 默认是 4）。{batch_note}\n{}\n{}\n{}",
         missing_label(settings),
         proxy,
         LOGIN_NOTE
@@ -1229,6 +1258,9 @@ fn extension_for(format: &str) -> &'static str {
 
 fn join_dir(dir: &str, file: &str) -> String {
     let dir = dir.trim().trim_end_matches(['/', '\\']);
+    if dir.len() == 2 && dir.as_bytes()[1] == b':' {
+        return format!("{dir}\\{file}");
+    }
     if dir.contains('\\') && !dir.contains('/') {
         format!("{dir}\\{file}")
     } else {
@@ -1701,19 +1733,54 @@ fn wants_default_zoom(text: &str) -> bool {
 }
 
 fn extract_path(text: &str) -> Option<String> {
-    for marker in ["保存到", "保存至", "存到", "保存目录"] {
+    for marker in ["保存到", "保存至", "下载到", "下到", "存到", "保存目录"] {
         let Some(index) = text.find(marker) else {
             continue;
         };
         let rest = text[index + marker.len()..]
             .trim()
             .trim_start_matches(|ch: char| "：:为是 ".contains(ch));
+        if let Some(drive) = normalize_drive_token(rest) {
+            return Some(drive);
+        }
         let path = trim_path(rest);
         if looks_like_path(&path) {
             return Some(path);
         }
     }
-    None
+    normalize_drive_token(text)
+}
+
+fn normalize_drive_token(text: &str) -> Option<String> {
+    let chars: Vec<char> = text.trim().chars().collect();
+    let start = chars.iter().position(|ch| {
+        ch.is_ascii_alphabetic() && !ch.is_lowercase() || ch.is_ascii_alphabetic()
+    })?;
+    let letter = chars.get(start)?.to_ascii_uppercase();
+    if !letter.is_ascii_uppercase() {
+        return None;
+    }
+    match chars.get(start + 1).copied() {
+        Some('盘') => Some(format!("{letter}:\\")),
+        Some(':') => {
+            let rest: String = chars[start + 2..].iter().collect();
+            let rest = trim_path(&rest);
+            if rest.is_empty() || rest == "\\" || rest == "/" {
+                Some(format!("{letter}:\\"))
+            } else if rest.starts_with('\\') || rest.starts_with('/') {
+                Some(format!("{letter}:{rest}"))
+            } else {
+                Some(format!("{letter}:\\{rest}"))
+            }
+        }
+        _ => None,
+    }
+}
+
+fn implied_single_extent(text: &str) -> bool {
+    extract_extent(text).is_none()
+        && extract_zooms(text).is_some()
+        && place_query_from_text(text).is_some()
 }
 
 fn trim_path(raw: &str) -> String {
@@ -2206,6 +2273,50 @@ mod tests {
         assert!(jobs
             .iter()
             .all(|job| job.frame.number.starts_with("H48") || job.frame.number.starts_with("H49")));
+    }
+
+    #[test]
+    fn beibei_zoom_1_google_to_drive_e_is_one_image_and_does_not_start() {
+        let settings = AppSettings::default();
+        let mut session = Session::default();
+        let step = on_user_text(
+            &mut session,
+            "我要下载北碚区1级的谷歌影像，下载到E盘",
+            &settings,
+            None,
+        );
+        assert_eq!(session.slots.place.as_deref(), Some("北碚区"));
+        assert_eq!(session.slots.source.as_deref(), Some("google_satellite"));
+        assert_eq!(session.slots.zooms.as_deref(), Some(&[1][..]));
+        assert_eq!(session.slots.save_dir.as_deref(), Some("E:\\"));
+        assert_eq!(session.slots.extent, Some(ExtentMode::Single));
+        assert!(matches!(step.effect, Effect::Resolve(ref query) if query == "北碚区"));
+        assert!(!matches!(step.effect, Effect::Start(_)));
+        assert!(step.reply.contains("很少像素"));
+
+        session.boundary = Some(sample_boundary());
+        let step = reconcile(&mut session, &settings);
+        assert!(step.reply.contains("其他默认"));
+        assert!(step.reply.contains("500109_z1.tif"));
+        assert!(!matches!(step.effect, Effect::Start(_)));
+
+        let step = on_user_text(&mut session, "其他默认", &settings, None);
+        assert!(matches!(step.effect, Effect::Prepare));
+        let step = finish_prepare(&mut session, &settings).expect("plan");
+        assert!(step.reply.contains("尚未开始下载"));
+        let step = on_user_text(&mut session, "确认下载", &settings, None);
+        match step.effect {
+            Effect::Start(tasks) => {
+                assert_eq!(tasks.len(), 1);
+                let request = &tasks[0].request;
+                assert_eq!(request.zoom, 1);
+                assert_eq!(request.source, "google_satellite");
+                assert!(request.crop_to_shape);
+                assert_eq!(request.save_path.as_deref(), Some("E:\\500109_z1.tif"));
+                assert!(!request.build_pyramid);
+            }
+            _ => panic!("confirm should be ready to create the task"),
+        }
     }
 
     #[test]
